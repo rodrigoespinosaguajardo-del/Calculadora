@@ -185,14 +185,22 @@ Prefer single-file or single-test runs during iteration. Full suites are for the
 - Import style: no hay módulos. Un único script global cargado con `<script src>`
   al final de `<body>`. Sin `import`/`export`, sin bundler.
 - Error handling pattern: `mostrarError(mensaje)` activa la bandera `hayError`,
-  que bloquea toda la entrada salvo `C` y `⌫`. Los casos que no pueden pasar no se manejan.
+  que bloquea toda la entrada salvo `C` y `⌫`. Dentro de `evaluar()` los fallos se
+  lanzan con `throw new Error(mensaje)` y se capturan en `calcularResultado()`.
+  Los casos que no pueden pasar no se manejan.
+- Almacenamiento: el historial vive en `localStorage` bajo la clave
+  `calculadora.historial`. Todo acceso va envuelto en `try/catch` porque en modo
+  incógnito el navegador lanza excepción.
 - Testing pattern and framework: `TODO` — no hay ninguno configurado
 
 ### Forbidden
 - `eval()` para calcular: la aritmética se implementa a mano en el `switch` de `operar()`.
 - Frameworks y librerías de terceros: el proyecto es vanilla por requisito.
-- Precedencia de operadores: el encadenado se evalúa de izquierda a derecha a propósito
-  (`2 + 3 × 4` = 20, no 14). No lo "arregles" pensando que es un bug.
+- Evaluar de izquierda a derecha: desde que hay paréntesis, la calculadora usa
+  precedencia matemática estándar (`2 + 3 × 4` = 14). No la vuelvas al modelo de
+  calculadora de bolsillo: los paréntesis quedarían incoherentes.
+- Sustituir el analizador de `evaluar()` por `eval()` o por un `switch` de tres
+  variables: los paréntesis anidados necesitan el descenso recursivo.
 - Comentar en inglés: el código está comentado en español porque es material de estudio.
 
 ---

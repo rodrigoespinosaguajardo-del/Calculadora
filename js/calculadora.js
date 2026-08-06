@@ -4,30 +4,40 @@
    IDEA GENERAL
    ------------
    La calculadora NO interpreta una cadena de texto tipo "2+3*4" (por eso no
-   hace falta eval()). En lugar de eso guarda tres piezas de estado:
+   hace falta eval(), que además sería peligroso). En su lugar guarda la
+   expresión como una LISTA DE PIEZAS, llamadas "tokens":
 
-       valorAcumulado    -> el número que quedó guardado a la izquierda
-       operadorPendiente -> la operación que está esperando su segundo número
-       valorEnPantalla   -> el número que el usuario está escribiendo ahora
+       ['2', '+', '3', '*', '4']          <- 2 + 3 × 4
+       ['(', '2', '+', '3', ')', '*', '4'] <- (2 + 3) × 4
 
-   Cuando el usuario pulsa un operador y ya había otro pendiente, se resuelve
-   la operación anterior inmediatamente. Ese es el comportamiento de una
-   calculadora física: se evalúa de IZQUIERDA A DERECHA, sin prioridad de
-   multiplicación sobre suma.
+   Cuando se pulsa "=", esa lista pasa por un ANALIZADOR (parser) escrito a
+   mano que la recorre respetando la precedencia matemática:
 
-       2 + 3 × 4  ->  al pulsar "×" ya se calcula 2+3=5, luego 5×4 = 20
-       (una calculadora científica daría 14, pero esta no lo es)
+       primero  ( )      los paréntesis
+       después  √  x²    raíz y cuadrado
+       después  × ÷      multiplicación y división
+       al final + −      suma y resta
+
+   Por eso 2 + 3 × 4 = 14 y no 20: se multiplica antes de sumar.
+
+   ¿POR QUÉ UN PARSER Y NO TRES VARIABLES?
+   Una calculadora sencilla puede guardar solo "número izquierdo, operador,
+   número derecho" e ir resolviendo sobre la marcha. Ese truco NO sirve aquí:
+   con paréntesis anidados hay que poder recordar operaciones a medias dentro
+   de otras operaciones a medias, y eso exige recorrer la expresión entera.
 
    ORGANIZACIÓN DEL ARCHIVO
    ------------------------
      1. Referencias al DOM
-     2. Estado de la calculadora
-     3. Funciones auxiliares (redondeo y formato)
+     2. Constantes y estado
+     3. Funciones auxiliares (redondeo, formato, consultas sobre tokens)
      4. Entrada de números
-     5. Operaciones y cálculo
-     6. Acciones especiales (limpiar, borrar, porcentaje)
-     7. Actualización de la pantalla
-     8. Eventos (ratón y teclado)
+     5. Construcción de la expresión (operadores, paréntesis, raíz, cuadrado)
+     6. El analizador: convierte la lista de tokens en un número
+     7. Igual, limpiar y borrar
+     8. Actualización de la pantalla
+     9. Historial guardado en el dispositivo
+    10. Eventos (ratón y teclado)
    ========================================================================= */
 
 'use strict'; // Modo estricto: avisa de errores silenciosos, como usar variables no declaradas.
@@ -35,23 +45,28 @@
 
 /* -------------------------------------------------------------------------
    1. REFERENCIAS AL DOM
-   Se guardan una sola vez al cargar la página para no buscarlas cada vez.
+   Se buscan una sola vez al cargar la página para no repetir la búsqueda.
    ------------------------------------------------------------------------- */
 const pantallaResultado = document.getElementById('pantalla-resultado');
 const pantallaOperacion = document.getElementById('pantalla-operacion');
 const teclado           = document.getElementById('teclado');
 
+const panelHistorial   = document.getElementById('historial');
+const listaHistorial   = document.getElementById('historial-lista');
+const btnHistorial     = document.getElementById('btn-historial');
+const btnCerrarHist    = document.getElementById('btn-cerrar-historial');
+const btnVaciarHist    = document.getElementById('btn-vaciar-historial');
+
 
 /* -------------------------------------------------------------------------
-   2. ESTADO DE LA CALCULADORA
+   2. CONSTANTES Y ESTADO
    ------------------------------------------------------------------------- */
 
-/* Máximo de dígitos que se pueden escribir, para que el número no desborde
-   la pantalla ni pierda precisión. */
+/* Máximo de dígitos por número, para no desbordar la pantalla ni perder precisión. */
 const MAX_DIGITOS = 12;
 
-/* Símbolos "bonitos" para mostrar en la línea de operación.
-   Internamente el operador se guarda como '+', '-', '*' o '/'. */
+/* Cómo se DIBUJA cada operador en pantalla. Internamente siempre se guarda
+   '+', '-', '*' o '/', que es lo que entiende el analizador. */
 const SIMBOLOS = {
   '+': '+',
   '-': '−',
@@ -59,26 +74,32 @@ const SIMBOLOS = {
   '/': '÷'
 };
 
-/* El número que se ve en grande. Se guarda como TEXTO (string) y no como
-   número porque hay que distinguir "5" de "5." y de "5.0" mientras se escribe. */
+/* La expresión construida hasta ahora, en piezas. Ver explicación de arriba. */
+let tokens = [];
+
+/* El número que se está tecleando AHORA. Se guarda como texto y no como número
+   porque hay que distinguir "5" de "5." y de "5.0" mientras se escribe. */
 let valorEnPantalla = '0';
 
-/* El operando de la izquierda ya confirmado. null = todavía no hay ninguno. */
-let valorAcumulado = null;
+/* true mientras el usuario está tecleando un número que aún no se ha metido
+   en la lista de tokens. */
+let escribiendoNumero = false;
 
-/* La operación que espera su segundo número ('+', '-', '*', '/') o null. */
-let operadorPendiente = null;
+/* true justo después de pulsar "=". Sirve para decidir qué pasa con la
+   siguiente tecla: un dígito empieza un cálculo nuevo, pero un operador
+   continúa a partir del resultado. */
+let hayResultado = false;
 
-/* true justo después de pulsar un operador o "=".
-   Significa: "el siguiente dígito empieza un número nuevo, no se añade al actual". */
-let esperandoNuevoValor = false;
+/* Texto congelado de la línea superior tras pulsar "=" (la expresión completa
+   con el "="). Vale null mientras se está construyendo la expresión. */
+let textoFinal = null;
 
-/* Texto de la línea pequeña de arriba. */
-let textoOperacion = '';
-
-/* true cuando se produjo un error (división entre cero o resultado infinito).
-   Mientras esté activo se bloquea la entrada salvo C y ⌫. */
+/* true cuando hay un error en pantalla. Bloquea la entrada salvo C y ⌫. */
 let hayError = false;
+
+/* Último cálculo terminado que todavía no se ha guardado en el historial.
+   Se guarda al pulsar C (borrado completo). */
+let ultimoCalculo = null;
 
 
 /* -------------------------------------------------------------------------
@@ -88,17 +109,16 @@ let hayError = false;
 /**
  * Corrige los errores de precisión típicos de los decimales binarios.
  * Sin esto, 0.1 + 0.2 daría 0.30000000000000004 en pantalla.
- * toPrecision(12) recorta a 12 cifras significativas y parseFloat elimina
- * los ceros sobrantes del final ("0.300000000000" -> 0.3).
+ * toPrecision(12) recorta a 12 cifras significativas y parseFloat quita los
+ * ceros sobrantes del final ("0.300000000000" -> 0.3).
  */
 function redondear(numero) {
   return parseFloat(numero.toPrecision(12));
 }
 
 /**
- * Convierte un número a texto listo para mostrar.
- * Si es demasiado grande o demasiado pequeño usa notación científica
- * para que no rompa el ancho de la pantalla.
+ * Convierte un número a texto listo para mostrar. Si es enorme o diminuto usa
+ * notación científica para que no rompa el ancho de la pantalla.
  */
 function formatearNumero(numero) {
   const redondeado = redondear(numero);
@@ -108,6 +128,51 @@ function formatearNumero(numero) {
     return redondeado.toExponential(6);
   }
   return String(redondeado);
+}
+
+/** ¿Este token es un número? (los números se guardan como texto: "12.5") */
+function esNumero(token) {
+  return /^[0-9]/.test(token);
+}
+
+/** ¿Este token es una de las cuatro operaciones básicas? */
+function esOperador(token) {
+  return token === '+' || token === '-' || token === '*' || token === '/';
+}
+
+/** Devuelve el último token de la expresión, o undefined si está vacía. */
+function ultimoToken() {
+  return tokens[tokens.length - 1];
+}
+
+/** Cuántos paréntesis quedan sin cerrar. */
+function parentesisAbiertos() {
+  let cuenta = 0;
+  tokens.forEach(function (token) {
+    if (token === '(') cuenta++;
+    else if (token === ')') cuenta--;
+  });
+  return cuenta;
+}
+
+/**
+ * Mete el número que se está tecleando dentro de la lista de tokens.
+ * Devuelve true si había un número pendiente.
+ */
+function confirmarNumero() {
+  if (!escribiendoNumero) return false;
+  tokens.push(valorEnPantalla);
+  escribiendoNumero = false;
+  return true;
+}
+
+/** Deja la calculadora lista para empezar una expresión desde cero. */
+function empezarExpresionNueva() {
+  tokens = [];
+  valorEnPantalla = '0';
+  escribiendoNumero = false;
+  hayResultado = false;
+  textoFinal = null;
 }
 
 
@@ -121,23 +186,27 @@ function formatearNumero(numero) {
 function agregarDigito(digito) {
   if (hayError) return; // con un error en pantalla solo se admite C o ⌫
 
-  if (esperandoNuevoValor) {
-    // Veníamos de pulsar un operador o "=": este dígito empieza un número nuevo.
+  // Tras pulsar "=", un dígito arranca un cálculo nuevo y descarta el resultado.
+  if (hayResultado) empezarExpresionNueva();
+
+  if (!escribiendoNumero) {
+    // Empieza un número nuevo. Si lo anterior era un valor cerrado —")" o "x²"—
+    // se sobreentiende una multiplicación: 3(4)5 no tiene sentido sin ella.
+    const anterior = ultimoToken();
+    if (anterior === ')' || anterior === '²') tokens.push('*');
+
     valorEnPantalla = digito;
-    esperandoNuevoValor = false;
-
-    // Si el número anterior era el resultado de un "=", limpiamos la línea de
-    // operación porque empieza un cálculo desde cero.
-    if (operadorPendiente === null) textoOperacion = '';
+    escribiendoNumero = true;
   } else {
-    // Contamos solo los dígitos reales (sin el punto ni el signo).
-    const digitosActuales = valorEnPantalla.replace(/[^0-9]/g, '').length;
-    if (digitosActuales >= MAX_DIGITOS) return;
+    // Se cuentan solo los dígitos reales, sin el punto.
+    const digitosEscritos = valorEnPantalla.replace(/[^0-9]/g, '').length;
+    if (digitosEscritos >= MAX_DIGITOS) return;
 
-    // "0" se reemplaza por el dígito nuevo; en cualquier otro caso se concatena.
+    // El "0" inicial se sustituye; en cualquier otro caso se concatena.
     valorEnPantalla = (valorEnPantalla === '0') ? digito : valorEnPantalla + digito;
   }
 
+  textoFinal = null;
   actualizarPantalla();
 }
 
@@ -147,70 +216,29 @@ function agregarDigito(digito) {
 function agregarPunto() {
   if (hayError) return;
 
-  if (esperandoNuevoValor) {
+  if (hayResultado) empezarExpresionNueva();
+
+  if (!escribiendoNumero) {
     // Escribir "." al empezar un número da "0."
+    const anterior = ultimoToken();
+    if (anterior === ')' || anterior === '²') tokens.push('*');
+
     valorEnPantalla = '0.';
-    esperandoNuevoValor = false;
-    if (operadorPendiente === null) textoOperacion = '';
+    escribiendoNumero = true;
   } else if (!valorEnPantalla.includes('.')) {
     valorEnPantalla += '.';
   }
 
+  textoFinal = null;
   actualizarPantalla();
 }
 
 
 /* -------------------------------------------------------------------------
-   5. OPERACIONES Y CÁLCULO
+   5. CONSTRUCCIÓN DE LA EXPRESIÓN
+   Estas funciones NO calculan nada: solo van añadiendo piezas a la lista.
+   El cálculo ocurre entero al pulsar "=".
    ------------------------------------------------------------------------- */
-
-/**
- * Ejecuta la operación pendiente entre valorAcumulado y el número en pantalla.
- * Devuelve el resultado, o null si hubo un error (y en ese caso ya lo muestra).
- *
- * Aquí está toda la aritmética, hecha a mano con un switch: no se usa eval().
- */
-function operar() {
-  const numeroIzquierdo = valorAcumulado;
-  const numeroDerecho   = Number(valorEnPantalla);
-  let resultado;
-
-  switch (operadorPendiente) {
-    case '+':
-      resultado = numeroIzquierdo + numeroDerecho;
-      break;
-
-    case '-':
-      resultado = numeroIzquierdo - numeroDerecho;
-      break;
-
-    case '*':
-      resultado = numeroIzquierdo * numeroDerecho;
-      break;
-
-    case '/':
-      // CASO ESPECIAL: división entre cero.
-      // En JavaScript 5/0 devuelve Infinity en vez de lanzar un error,
-      // así que hay que comprobarlo explícitamente antes de dividir.
-      if (numeroDerecho === 0) {
-        mostrarError('No se puede dividir entre 0');
-        return null;
-      }
-      resultado = numeroIzquierdo / numeroDerecho;
-      break;
-
-    default:
-      return null;
-  }
-
-  // Protección extra: un resultado gigante puede desbordar a Infinity.
-  if (!isFinite(resultado)) {
-    mostrarError('Resultado fuera de rango');
-    return null;
-  }
-
-  return redondear(resultado);
-}
 
 /**
  * Se llama al pulsar +, −, × o ÷.
@@ -218,107 +246,373 @@ function operar() {
 function elegirOperador(operador) {
   if (hayError) return;
 
-  if (operadorPendiente !== null && !esperandoNuevoValor) {
-    // Ya había una operación a medias y el usuario escribió su segundo número:
-    // se resuelve ahora (esto es lo que permite encadenar 2 + 3 × 4).
-    const resultado = operar();
-    if (resultado === null) return; // hubo error, no seguimos
-
-    valorAcumulado = resultado;
-    valorEnPantalla = formatearNumero(resultado);
-  } else {
-    // Primer operador de la cadena, o el usuario cambió de opinión y pulsó
-    // otro operador seguido: en ambos casos el acumulado es el valor actual.
-    valorAcumulado = Number(valorEnPantalla);
+  // Tras "=", el operador continúa a partir del resultado: 8 = ... luego "+ 2".
+  if (hayResultado) {
+    tokens = [valorEnPantalla];
+    hayResultado = false;
   }
 
-  operadorPendiente = operador;
-  esperandoNuevoValor = true; // el siguiente dígito empieza el segundo número
-  textoOperacion = formatearNumero(valorAcumulado) + ' ' + SIMBOLOS[operador];
+  if (!confirmarNumero()) {
+    const anterior = ultimoToken();
 
+    if (anterior === undefined) {
+      // La expresión está vacía: se arranca desde el número que se ve.
+      tokens.push(valorEnPantalla);
+
+    } else if (esOperador(anterior)) {
+      // Dos operadores seguidos: el usuario cambió de idea, se sustituye.
+      tokens[tokens.length - 1] = operador;
+      textoFinal = null;
+      actualizarPantalla();
+      return;
+
+    } else if (anterior === '(') {
+      // Justo tras abrir paréntesis solo tiene sentido el menos: (-5 + 3)
+      if (operador !== '-') return;
+    }
+  }
+
+  tokens.push(operador);
+  textoFinal = null;
   actualizarPantalla();
 }
 
 /**
- * Se llama al pulsar "=" (o Enter).
+ * "(" — abre un paréntesis.
  */
-function calcularResultado() {
-  if (hayError || operadorPendiente === null) return;
+function abrirParentesis() {
+  if (hayError) return;
 
-  // Guardamos los datos antes de calcular para poder mostrar la expresión completa.
-  const expresion = formatearNumero(valorAcumulado) + ' ' +
-                    SIMBOLOS[operadorPendiente] + ' ' +
-                    valorEnPantalla + ' =';
+  // Tras "=", abrir paréntesis empieza un cálculo nuevo.
+  if (hayResultado) empezarExpresionNueva();
 
-  const resultado = operar();
-  if (resultado === null) return;
+  // Multiplicación implícita: "3(" se entiende como "3×(" y ")(" como ")×(".
+  if (escribiendoNumero) {
+    confirmarNumero();
+    tokens.push('*');
+  } else {
+    const anterior = ultimoToken();
+    if (anterior === ')' || anterior === '²') tokens.push('*');
+  }
 
-  valorEnPantalla = formatearNumero(resultado);
-  textoOperacion  = expresion;
+  tokens.push('(');
+  textoFinal = null;
+  actualizarPantalla();
+}
 
-  // La cadena termina: se olvida el operador y el acumulado.
-  valorAcumulado = null;
-  operadorPendiente = null;
-  esperandoNuevoValor = true; // si ahora se escribe un dígito, empieza un cálculo nuevo
+/**
+ * ")" — cierra un paréntesis, solo si el resultado sigue siendo válido.
+ */
+function cerrarParentesis() {
+  if (hayError || hayResultado) return;
+
+  confirmarNumero();
+
+  // No se cierra si no hay ninguno abierto...
+  if (parentesisAbiertos() <= 0) return;
+
+  // ...ni si dejaría un hueco vacío "()" o una operación colgando "(3 +)".
+  const anterior = ultimoToken();
+  if (anterior === undefined || anterior === '(' || esOperador(anterior)) return;
+
+  tokens.push(')');
+  textoFinal = null;
+  actualizarPantalla();
+}
+
+/**
+ * √ — raíz cuadrada. Se comporta de dos maneras según el contexto:
+ *   - Si hay un número a la vista, se le aplica al momento: 9 √ -> 3
+ *   - Si no, se abre "√(" para envolver una expresión entera: √(9 + 16) -> 5
+ */
+function aplicarRaiz() {
+  if (hayError) return;
+
+  if (escribiendoNumero || hayResultado) {
+    const numero = Number(valorEnPantalla);
+
+    // La raíz de un negativo no es un número real: no se puede mostrar.
+    if (numero < 0) {
+      mostrarError('No hay raíz de un número negativo');
+      return;
+    }
+
+    valorEnPantalla = formatearNumero(Math.sqrt(numero));
+    escribiendoNumero = true;
+    hayResultado = false;
+
+  } else {
+    const anterior = ultimoToken();
+    if (anterior === ')' || anterior === '²') tokens.push('*');
+    tokens.push('√', '(');
+  }
+
+  textoFinal = null;
+  actualizarPantalla();
+}
+
+/**
+ * x² — eleva al cuadrado.
+ *   - Tras un paréntesis cerrado eleva TODO el grupo: (2+3)² -> 25
+ *   - En cualquier otro caso eleva el número que se ve: 4 x² -> 16
+ */
+function aplicarCuadrado() {
+  if (hayError) return;
+
+  const anterior = ultimoToken();
+
+  if (!escribiendoNumero && !hayResultado && (anterior === ')' || anterior === '²')) {
+    tokens.push('²');
+  } else {
+    const numero = Number(valorEnPantalla);
+    valorEnPantalla = formatearNumero(numero * numero);
+    escribiendoNumero = true;
+    hayResultado = false;
+  }
+
+  textoFinal = null;
+  actualizarPantalla();
+}
+
+/**
+ * % — divide entre 100 el número que se ve. 50 % -> 0.5
+ */
+function aplicarPorcentaje() {
+  if (hayError) return;
+
+  valorEnPantalla = formatearNumero(Number(valorEnPantalla) / 100);
+  escribiendoNumero = true;
+  hayResultado = false;
+  textoFinal = null;
 
   actualizarPantalla();
 }
 
 
 /* -------------------------------------------------------------------------
-   6. ACCIONES ESPECIALES
+   6. EL ANALIZADOR (PARSER)
+
+   Convierte la lista de tokens en un número. Está escrito con la técnica de
+   "descenso recursivo": una función por cada nivel de precedencia, y cada una
+   llama a la del nivel más fuerte que ella. La cadena de llamadas es:
+
+       expresion  (+ y −)
+          -> termino  (× y ÷)
+                -> unario  (− y √ delante de un valor)
+                      -> potencia  (x² detrás de un valor)
+                            -> primario  (un número, o "(" expresion ")")
+
+   Como primario vuelve a llamar a expresion cuando encuentra un paréntesis,
+   los paréntesis anidados salen gratis: la recursión se encarga sola.
+   ------------------------------------------------------------------------- */
+function evaluar(listaTokens) {
+  let posicion = 0; // por qué token vamos leyendo
+
+  /** Token que estamos mirando ahora mismo (sin consumirlo). */
+  function actual() {
+    return listaTokens[posicion];
+  }
+
+  /* Nivel más débil: sumas y restas, de izquierda a derecha. */
+  function expresion() {
+    let valor = termino();
+
+    while (actual() === '+' || actual() === '-') {
+      const operador = listaTokens[posicion];
+      posicion++;
+      const derecha = termino();
+      valor = (operador === '+') ? valor + derecha : valor - derecha;
+    }
+    return valor;
+  }
+
+  /* Multiplicaciones y divisiones: más fuertes que + y −, por eso están
+     un nivel más adentro y se resuelven antes. */
+  function termino() {
+    let valor = unario();
+
+    while (actual() === '*' || actual() === '/') {
+      const operador = listaTokens[posicion];
+      posicion++;
+      const derecha = unario();
+
+      if (operador === '/') {
+        // CASO ESPECIAL: en JavaScript 5/0 devuelve Infinity en lugar de fallar,
+        // así que hay que comprobarlo a mano.
+        if (derecha === 0) throw new Error('No se puede dividir entre 0');
+        valor = valor / derecha;
+      } else {
+        valor = valor * derecha;
+      }
+    }
+    return valor;
+  }
+
+  /* Signos que van DELANTE de un valor: el menos de "−5" y la raíz de "√9". */
+  function unario() {
+    if (actual() === '-') {
+      posicion++;
+      return -unario();
+    }
+
+    if (actual() === '√') {
+      posicion++;
+      const valor = unario();
+      if (valor < 0) throw new Error('No hay raíz de un número negativo');
+      return Math.sqrt(valor);
+    }
+
+    return potencia();
+  }
+
+  /* El cuadrado va DETRÁS del valor, por eso se comprueba después de leerlo.
+     El while permite encadenarlo: 2²² = (2²)² = 16 */
+  function potencia() {
+    let valor = primario();
+
+    while (actual() === '²') {
+      posicion++;
+      valor = valor * valor;
+    }
+    return valor;
+  }
+
+  /* Lo más básico: un número suelto, o un paréntesis que contiene otra
+     expresión completa (y aquí es donde vuelve a empezar la recursión). */
+  function primario() {
+    const token = actual();
+
+    if (token === '(') {
+      posicion++;
+      const valor = expresion();
+
+      if (actual() !== ')') throw new Error('Falta cerrar un paréntesis');
+      posicion++;
+      return valor;
+    }
+
+    if (token === undefined || !esNumero(token)) {
+      throw new Error('Expresión incompleta');
+    }
+
+    posicion++;
+    return Number(token);
+  }
+
+  const resultado = expresion();
+
+  // Si sobran tokens es que la expresión estaba mal formada.
+  if (posicion < listaTokens.length) throw new Error('Expresión incompleta');
+
+  // Un resultado gigantesco se desborda a Infinity y no se puede mostrar.
+  if (!isFinite(resultado)) throw new Error('Resultado fuera de rango');
+
+  return redondear(resultado);
+}
+
+
+/* -------------------------------------------------------------------------
+   7. IGUAL, LIMPIAR Y BORRAR
    ------------------------------------------------------------------------- */
 
 /**
- * C — Devuelve la calculadora a su estado inicial.
+ * "=" — cierra la expresión, la evalúa y muestra el resultado.
+ */
+function calcularResultado() {
+  if (hayError || hayResultado) return;
+
+  confirmarNumero();
+  if (tokens.length === 0) return;
+
+  // Cortesía: si el usuario dejó paréntesis abiertos, se cierran solos.
+  let pendientes = parentesisAbiertos();
+  while (pendientes > 0) {
+    tokens.push(')');
+    pendientes--;
+  }
+
+  // Se guarda el texto ANTES de calcular, para poder enseñarlo junto al resultado.
+  const expresionTexto = textoExpresion();
+
+  let resultado;
+  try {
+    resultado = evaluar(tokens);
+  } catch (fallo) {
+    // El analizador avisa de los problemas lanzando un Error con el mensaje ya escrito.
+    mostrarError(fallo.message);
+    return;
+  }
+
+  valorEnPantalla = formatearNumero(resultado);
+  textoFinal = expresionTexto + ' =';
+
+  // Queda pendiente de guardar en el historial: se guardará al pulsar C.
+  ultimoCalculo = { expresion: expresionTexto, resultado: valorEnPantalla };
+
+  tokens = [];
+  escribiendoNumero = false;
+  hayResultado = true;
+
+  actualizarPantalla();
+}
+
+/**
+ * C — Borrado completo. Además GUARDA EN EL HISTORIAL de forma automática
+ * el último cálculo terminado, que es justo lo que se pierde al limpiar.
  */
 function limpiarTodo() {
-  valorEnPantalla = '0';
-  valorAcumulado = null;
-  operadorPendiente = null;
-  esperandoNuevoValor = false;
-  textoOperacion = '';
+  if (ultimoCalculo !== null) {
+    guardarEnHistorial(ultimoCalculo.expresion, ultimoCalculo.resultado);
+    ultimoCalculo = null;
+  }
+
+  empezarExpresionNueva();
   hayError = false;
 
   actualizarPantalla();
 }
 
 /**
- * ⌫ — Borra el último carácter escrito.
+ * ⌫ — Borra una sola cosa: un dígito si se está escribiendo un número,
+ * o el último token de la expresión si no.
  */
-function borrarUltimoDigito() {
-  // Si hay un error, lo más útil es reiniciar del todo.
+function borrarUltimo() {
+  // Con un error en pantalla lo útil es reiniciar del todo.
   if (hayError) {
     limpiarTodo();
     return;
   }
 
-  // Después de un operador o un "=" no hay nada "a medias" que borrar.
-  if (esperandoNuevoValor) return;
+  if (hayResultado) {
+    // Borrar sobre un resultado equivale a descartarlo.
+    empezarExpresionNueva();
 
-  valorEnPantalla = valorEnPantalla.slice(0, -1);
+  } else if (escribiendoNumero) {
+    valorEnPantalla = valorEnPantalla.slice(0, -1);
 
-  // Si nos quedamos sin nada, volvemos a "0".
-  if (valorEnPantalla === '' || valorEnPantalla === '-') {
-    valorEnPantalla = '0';
+    if (valorEnPantalla === '') {
+      valorEnPantalla = '0';
+      escribiendoNumero = false;
+    }
+
+  } else if (tokens.length > 0) {
+    const quitado = tokens.pop();
+
+    if (esNumero(quitado)) {
+      // Era un número: vuelve a estar "en edición" para corregirlo dígito a dígito.
+      valorEnPantalla = quitado;
+      escribiendoNumero = true;
+
+    } else if (esNumero(ultimoToken())) {
+      // Era un operador o un paréntesis, y justo antes hay un número. Ese número
+      // también vuelve a edición: si no, se quedaría suelto en la lista y la
+      // siguiente cifra formaría una expresión imposible ("12 3").
+      valorEnPantalla = tokens.pop();
+      escribiendoNumero = true;
+    }
   }
 
-  actualizarPantalla();
-}
-
-/**
- * % — Convierte el número en pantalla a su valor porcentual (lo divide entre 100).
- * Ejemplo: 50 % -> 0.5
- */
-function aplicarPorcentaje() {
-  if (hayError) return;
-
-  const resultado = redondear(Number(valorEnPantalla) / 100);
-  valorEnPantalla = formatearNumero(resultado);
-
-  // El número ya está completo: si se pulsa un dígito ahora, empieza otro número.
-  esperandoNuevoValor = false;
-
+  textoFinal = null;
   actualizarPantalla();
 }
 
@@ -328,24 +622,51 @@ function aplicarPorcentaje() {
 function mostrarError(mensaje) {
   hayError = true;
   valorEnPantalla = mensaje;
-  textoOperacion = 'Pulsa C para continuar';
+  textoFinal = 'Pulsa C para continuar';
 
-  // Se limpia el estado para que al pulsar C todo empiece de cero.
-  valorAcumulado = null;
-  operadorPendiente = null;
-  esperandoNuevoValor = false;
+  tokens = [];
+  escribiendoNumero = false;
+  hayResultado = false;
 
   actualizarPantalla();
 }
 
 
 /* -------------------------------------------------------------------------
-   7. ACTUALIZACIÓN DE LA PANTALLA
-   Única función que toca el HTML: el resto solo modifica el estado y llama aquí.
+   8. ACTUALIZACIÓN DE LA PANTALLA
+   Es la única parte que toca el HTML de la calculadora: el resto solo cambia
+   el estado y llama aquí.
    ------------------------------------------------------------------------- */
+
+/**
+ * Construye el texto legible de la expresión a partir de la lista de tokens.
+ * El espaciado se decide pieza a pieza para que quede natural:
+ * "2 + √(9 + 16)" en vez de "2 + √ ( 9 + 16 )".
+ */
+function textoExpresion() {
+  const piezas = tokens.slice();
+  if (escribiendoNumero) piezas.push(valorEnPantalla);
+
+  let texto = '';
+
+  piezas.forEach(function (token, indice) {
+    const simbolo = SIMBOLOS[token] || token;
+    const anterior = piezas[indice - 1];
+
+    let separador = ' ';
+    if (indice === 0) separador = '';                              // nada al principio
+    else if (anterior === '(' || anterior === '√') separador = ''; // pegado tras "(" y "√"
+    else if (token === ')' || token === '²') separador = '';       // pegado antes de ")" y "²"
+
+    texto += separador + simbolo;
+  });
+
+  return texto;
+}
+
 function actualizarPantalla() {
   pantallaResultado.textContent = valorEnPantalla;
-  pantallaOperacion.textContent = textoOperacion;
+  pantallaOperacion.textContent = (textoFinal !== null) ? textoFinal : textoExpresion();
 
   // classList.toggle con un segundo argumento booleano añade o quita la clase.
   pantallaResultado.classList.toggle('pantalla__resultado--error', hayError);
@@ -353,31 +674,163 @@ function actualizarPantalla() {
 
 
 /* -------------------------------------------------------------------------
-   8. EVENTOS
+   9. HISTORIAL GUARDADO EN EL DISPOSITIVO
+
+   Se usa localStorage: un almacén de texto que el navegador conserva en el
+   propio aparato aunque se cierre la pestaña. Solo guarda cadenas, así que
+   la lista se convierte a JSON al escribir y se reconstruye al leer.
    ------------------------------------------------------------------------- */
 
+const CLAVE_HISTORIAL = 'calculadora.historial';
+const MAX_ENTRADAS = 50; // se descartan las más antiguas al pasar de aquí
+
 /**
- * Ejecuta una acción especial a partir del nombre guardado en data-accion.
+ * Lee la lista guardada. Devuelve [] si no hay nada o si algo falla:
+ * en modo incógnito localStorage puede lanzar una excepción al usarlo.
  */
-function ejecutarAccion(accion) {
-  switch (accion) {
-    case 'limpiar':    limpiarTodo();          break;
-    case 'borrar':     borrarUltimoDigito();   break;
-    case 'porcentaje': aplicarPorcentaje();    break;
-    case 'punto':      agregarPunto();         break;
-    case 'igual':      calcularResultado();    break;
+function leerHistorial() {
+  try {
+    const guardado = localStorage.getItem(CLAVE_HISTORIAL);
+    if (!guardado) return [];
+
+    const lista = JSON.parse(guardado);
+    return Array.isArray(lista) ? lista : [];
+  } catch (fallo) {
+    return [];
   }
 }
 
-/* --- Clics del ratón / toques en móvil ---------------------------------
-   Se usa DELEGACIÓN DE EVENTOS: un único listener en el contenedor del
-   teclado en vez de uno por botón. Cuando se pulsa una tecla, el evento
-   "sube" hasta el contenedor y ahí se averigua qué botón fue.            */
-teclado.addEventListener('click', function (evento) {
-  const tecla = evento.target.closest('button');
-  if (!tecla) return; // se hizo clic en el hueco entre botones
+/**
+ * Añade un cálculo al principio de la lista, con la fecha del momento.
+ */
+function guardarEnHistorial(expresion, resultado) {
+  const lista = leerHistorial();
 
-  const datos = tecla.dataset; // dataset contiene todos los atributos data-*
+  lista.unshift({
+    expresion: expresion,
+    resultado: resultado,
+    // toISOString guarda la fecha en un formato fijo, independiente del país.
+    // Se traduce al formato local solo al mostrarla.
+    fecha: new Date().toISOString()
+  });
+
+  if (lista.length > MAX_ENTRADAS) lista.length = MAX_ENTRADAS;
+
+  try {
+    localStorage.setItem(CLAVE_HISTORIAL, JSON.stringify(lista));
+  } catch (fallo) {
+    // Sin espacio o sin permiso: el cálculo simplemente no se guarda.
+  }
+
+  pintarHistorial();
+}
+
+/** Borra todo el historial del dispositivo. */
+function vaciarHistorial() {
+  try {
+    localStorage.removeItem(CLAVE_HISTORIAL);
+  } catch (fallo) {
+    // Nada que hacer si el navegador no deja escribir.
+  }
+  pintarHistorial();
+}
+
+/** Convierte la fecha guardada al formato del país del usuario. */
+function formatearFecha(textoISO) {
+  const fecha = new Date(textoISO);
+
+  return fecha.toLocaleString('es', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+/**
+ * Vuelca la lista guardada dentro del panel.
+ * Se usa textContent (nunca innerHTML) para que un cálculo no pueda inyectar
+ * etiquetas HTML en la página.
+ */
+function pintarHistorial() {
+  const lista = leerHistorial();
+
+  listaHistorial.textContent = ''; // vaciar antes de repintar
+
+  if (lista.length === 0) {
+    const aviso = document.createElement('li');
+    aviso.className = 'historial__vacio';
+    aviso.textContent = 'Todavía no hay cálculos guardados. Pulsa C después de un resultado y se guardará aquí.';
+    listaHistorial.appendChild(aviso);
+
+    btnVaciarHist.disabled = true;
+    return;
+  }
+
+  btnVaciarHist.disabled = false;
+
+  lista.forEach(function (entrada) {
+    const elemento = document.createElement('li');
+    elemento.className = 'historial__elemento';
+
+    const fecha = document.createElement('span');
+    fecha.className = 'historial__fecha';
+    fecha.textContent = formatearFecha(entrada.fecha);
+
+    const expresion = document.createElement('span');
+    expresion.className = 'historial__expresion';
+    expresion.textContent = entrada.expresion;
+
+    const resultado = document.createElement('span');
+    resultado.className = 'historial__resultado';
+    resultado.textContent = '= ' + entrada.resultado;
+
+    elemento.appendChild(fecha);
+    elemento.appendChild(expresion);
+    elemento.appendChild(resultado);
+    listaHistorial.appendChild(elemento);
+  });
+}
+
+function abrirPanelHistorial() {
+  pintarHistorial();
+  panelHistorial.hidden = false;
+}
+
+function cerrarPanelHistorial() {
+  panelHistorial.hidden = true;
+}
+
+
+/* -------------------------------------------------------------------------
+   10. EVENTOS
+   ------------------------------------------------------------------------- */
+
+/** Ejecuta la acción especial guardada en data-accion. */
+function ejecutarAccion(accion) {
+  switch (accion) {
+    case 'limpiar':    limpiarTodo();       break;
+    case 'borrar':     borrarUltimo();      break;
+    case 'porcentaje': aplicarPorcentaje(); break;
+    case 'punto':      agregarPunto();      break;
+    case 'igual':      calcularResultado(); break;
+    case 'abrir':      abrirParentesis();   break;
+    case 'cerrar':     cerrarParentesis();  break;
+    case 'raiz':       aplicarRaiz();       break;
+    case 'cuadrado':   aplicarCuadrado();   break;
+  }
+}
+
+/**
+ * Punto de entrada único: recibe un botón y hace lo que ese botón declara en
+ * sus atributos data-*. Lo usan tanto el ratón como el teclado físico, así la
+ * lógica no se duplica.
+ */
+function activarBoton(boton) {
+  if (!boton) return;
+
+  const datos = boton.dataset; // dataset contiene todos los atributos data-*
 
   if (datos.numero !== undefined) {
     agregarDigito(datos.numero);
@@ -386,45 +839,88 @@ teclado.addEventListener('click', function (evento) {
   } else if (datos.accion !== undefined) {
     ejecutarAccion(datos.accion);
   }
+}
+
+/**
+ * Reproduce la animación de hundido en un botón durante un instante.
+ * Hace falta solo para el teclado físico: con el ratón o el dedo, el propio
+ * CSS ya lo hace con :active.
+ */
+function animarTecla(boton) {
+  if (!boton) return;
+
+  boton.classList.add('tecla--presionada');
+  setTimeout(function () {
+    boton.classList.remove('tecla--presionada');
+  }, 120);
+}
+
+/* --- Clics del ratón y toques en móvil ---------------------------------
+   DELEGACIÓN DE EVENTOS: un solo listener en el contenedor del teclado en vez
+   de uno por botón. El evento "sube" desde la tecla hasta aquí, y closest()
+   averigua qué botón fue.                                                  */
+teclado.addEventListener('click', function (evento) {
+  activarBoton(evento.target.closest('button'));
 });
 
 /* --- Teclado físico -----------------------------------------------------
-   Se escucha en todo el documento para que funcione sin tener que hacer
-   clic antes en la calculadora.                                          */
+   Cada tecla se traduce al SELECTOR del botón equivalente. Así se reutiliza
+   activarBoton() y además se puede animar el botón correspondiente.        */
+const TECLAS_FISICAS = {
+  '+': '[data-operador="+"]',
+  '-': '[data-operador="-"]',
+  '*': '[data-operador="*"]',
+  '/': '[data-operador="/"]',
+  'Enter': '[data-accion="igual"]',
+  '=': '[data-accion="igual"]',
+  'Backspace': '[data-accion="borrar"]',
+  'Escape': '[data-accion="limpiar"]',
+  'Delete': '[data-accion="limpiar"]',
+  '.': '[data-accion="punto"]',
+  ',': '[data-accion="punto"]',   // en muchos teclados el decimal es la coma
+  '%': '[data-accion="porcentaje"]',
+  '(': '[data-accion="abrir"]',
+  ')': '[data-accion="cerrar"]',
+  'r': '[data-accion="raiz"]',      // r de "raíz"
+  '^': '[data-accion="cuadrado"]'
+};
+
 document.addEventListener('keydown', function (evento) {
   // Se ignoran los atajos del navegador (Ctrl+C, Cmd+R, etc.).
   if (evento.ctrlKey || evento.metaKey || evento.altKey) return;
 
   const tecla = evento.key;
 
-  if (tecla >= '0' && tecla <= '9') {
-    agregarDigito(tecla);
-
-  } else if (tecla === '.' || tecla === ',') {
-    // La coma también vale: en muchos teclados el decimal del bloque numérico es ",".
-    agregarPunto();
-
-  } else if (tecla === '+' || tecla === '-' || tecla === '*' || tecla === '/') {
-    // preventDefault evita que "/" abra la búsqueda rápida en algunos navegadores.
-    evento.preventDefault();
-    elegirOperador(tecla);
-
-  } else if (tecla === 'Enter' || tecla === '=') {
-    // Sin esto, Enter volvería a "pulsar" el último botón que tuvo el foco.
-    evento.preventDefault();
-    calcularResultado();
-
-  } else if (tecla === 'Backspace') {
-    evento.preventDefault();
-    borrarUltimoDigito();
-
-  } else if (tecla === 'Escape') {
-    limpiarTodo();
-
-  } else if (tecla === '%') {
-    aplicarPorcentaje();
+  // Con el historial abierto, Escape lo cierra en vez de limpiar la calculadora.
+  if (!panelHistorial.hidden) {
+    if (tecla === 'Escape') cerrarPanelHistorial();
+    return;
   }
+
+  let selector = null;
+
+  if (tecla >= '0' && tecla <= '9') {
+    selector = '[data-numero="' + tecla + '"]';
+  } else if (Object.prototype.hasOwnProperty.call(TECLAS_FISICAS, tecla)) {
+    selector = TECLAS_FISICAS[tecla];
+  }
+
+  if (selector === null) return;
+
+  // preventDefault evita efectos del navegador: "/" abre la búsqueda rápida,
+  // Backspace puede navegar atrás y Enter re-pulsa el último botón enfocado.
+  evento.preventDefault();
+
+  const boton = teclado.querySelector(selector);
+  animarTecla(boton);
+  activarBoton(boton);
 });
 
-/* Estado inicial de la pantalla al cargar la página. */
+/* --- Panel de historial ------------------------------------------------- */
+btnHistorial.addEventListener('click', abrirPanelHistorial);
+btnCerrarHist.addEventListener('click', cerrarPanelHistorial);
+btnVaciarHist.addEventListener('click', vaciarHistorial);
+
+/* Estado inicial al cargar la página. */
 actualizarPantalla();
+pintarHistorial();

@@ -2,8 +2,13 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <!-- viewport: indispensable para que el diseño responsivo funcione en móvil -->
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- viewport-fit=cover: permite pintar bajo la barra de estado y el notch del móvil,
+       para que el fondo llegue hasta el borde sin franjas de otro color. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <!-- Le dice al navegador que la interfaz es oscura: evita el "flash" blanco al cargar. -->
+  <meta name="color-scheme" content="dark">
+  <!-- Color de la barra del navegador en Android/Chrome: mismo azul marino del fondo. -->
+  <meta name="theme-color" content="#0A1A33">
   <title>Calculadora</title>
   <link rel="stylesheet" href="css/styles.css">
 </head>
@@ -12,11 +17,22 @@
   <main class="calculadora">
 
     <!--
+      BARRA SUPERIOR
+      Solo contiene el acceso al historial. Se mantiene baja de altura para
+      dejar todo el espacio posible a la pantalla y al teclado.
+    -->
+    <header class="barra">
+      <button type="button" class="barra__boton" id="btn-historial" aria-label="Ver historial de cálculos">
+        <span aria-hidden="true">🕘</span> Historial
+      </button>
+    </header>
+
+    <!--
       PANTALLA
-      Se divide en dos líneas:
-        - .pantalla__operacion: línea pequeña de arriba, muestra la operación en curso
-          (por ejemplo "12 +") o la expresión completa después de pulsar "=".
-        - .pantalla__resultado: número grande que se está escribiendo o el resultado.
+      Dos líneas:
+        - .pantalla__operacion: línea pequeña de arriba con la expresión en curso
+          (por ejemplo "2 + ( 3 × 4"). Después de "=" muestra la expresión completa.
+        - .pantalla__resultado: número grande que se escribe o el resultado.
       aria-live="polite" hace que un lector de pantalla anuncie los cambios.
     -->
     <section class="pantalla" aria-live="polite">
@@ -27,44 +43,72 @@
     <!--
       TECLADO
       Cada botón lleva un atributo data-* que el JavaScript lee para saber qué hacer:
-        - data-numero   -> es un dígito (0-9)
-        - data-operador -> es una operación (+, -, *, /)
-        - data-accion   -> es una acción especial (limpiar, borrar, porcentaje, punto, igual)
-      Así el JS no necesita un listener por botón: usa un solo listener en el contenedor.
+        - data-numero   -> un dígito (0-9)
+        - data-operador -> una operación (+, -, *, /)
+        - data-accion   -> una acción especial (limpiar, borrar, punto, igual,
+                           abrir, cerrar, raiz, cuadrado, porcentaje)
+      Con esto basta UN solo listener en el contenedor en vez de uno por botón.
+
+      Los colores se asignan por clase:
+        .tecla--funcion  -> azul columbia  (C, ⌫, %, paréntesis, raíz, cuadrado)
+        .tecla--operador -> beige          (÷ × − +)
+        .tecla--igual    -> blanco puro    (=)
+        sin modificador  -> azul grisáceo  (dígitos y punto decimal)
     -->
     <div class="teclado" id="teclado">
 
-      <!-- Fila 1: acciones y división -->
-      <button type="button" class="tecla tecla--accion"   data-accion="limpiar"    aria-label="Limpiar todo">C</button>
-      <button type="button" class="tecla tecla--accion"   data-accion="borrar"     aria-label="Borrar último dígito">⌫</button>
-      <button type="button" class="tecla tecla--accion"   data-accion="porcentaje" aria-label="Porcentaje">%</button>
+      <!-- Fila 1: borrado, porcentaje y división -->
+      <button type="button" class="tecla tecla--funcion"  data-accion="limpiar"    aria-label="Borrado completo">C</button>
+      <button type="button" class="tecla tecla--funcion"  data-accion="borrar"     aria-label="Borrar un carácter">⌫</button>
+      <button type="button" class="tecla tecla--funcion"  data-accion="porcentaje" aria-label="Porcentaje">%</button>
       <button type="button" class="tecla tecla--operador" data-operador="/"        aria-label="Dividir">÷</button>
 
-      <!-- Fila 2 -->
+      <!-- Fila 2: paréntesis, raíz cuadrada y multiplicación -->
+      <button type="button" class="tecla tecla--funcion"  data-accion="abrir"  aria-label="Abrir paréntesis">(</button>
+      <button type="button" class="tecla tecla--funcion"  data-accion="cerrar" aria-label="Cerrar paréntesis">)</button>
+      <button type="button" class="tecla tecla--funcion"  data-accion="raiz"   aria-label="Raíz cuadrada">√</button>
+      <button type="button" class="tecla tecla--operador" data-operador="*"    aria-label="Multiplicar">×</button>
+
+      <!-- Fila 3 -->
       <button type="button" class="tecla" data-numero="7">7</button>
       <button type="button" class="tecla" data-numero="8">8</button>
       <button type="button" class="tecla" data-numero="9">9</button>
-      <button type="button" class="tecla tecla--operador" data-operador="*" aria-label="Multiplicar">×</button>
-
-      <!-- Fila 3 -->
-      <button type="button" class="tecla" data-numero="4">4</button>
-      <button type="button" class="tecla" data-numero="5">5</button>
-      <button type="button" class="tecla" data-numero="6">6</button>
       <button type="button" class="tecla tecla--operador" data-operador="-" aria-label="Restar">−</button>
 
       <!-- Fila 4 -->
-      <button type="button" class="tecla" data-numero="1">1</button>
-      <button type="button" class="tecla" data-numero="2">2</button>
-      <button type="button" class="tecla" data-numero="3">3</button>
+      <button type="button" class="tecla" data-numero="4">4</button>
+      <button type="button" class="tecla" data-numero="5">5</button>
+      <button type="button" class="tecla" data-numero="6">6</button>
       <button type="button" class="tecla tecla--operador" data-operador="+" aria-label="Sumar">+</button>
 
-      <!-- Fila 5: el cero ocupa dos columnas (clase tecla--ancha) -->
-      <button type="button" class="tecla tecla--ancha" data-numero="0">0</button>
+      <!-- Fila 5: elevar al cuadrado, cero, punto e igual -->
+      <button type="button" class="tecla tecla--funcion" data-accion="cuadrado" aria-label="Elevar al cuadrado">x²</button>
+      <button type="button" class="tecla" data-numero="0">0</button>
       <button type="button" class="tecla" data-accion="punto" aria-label="Punto decimal">.</button>
       <button type="button" class="tecla tecla--igual" data-accion="igual" aria-label="Igual">=</button>
 
     </div>
   </main>
+
+  <!--
+    PANEL DE HISTORIAL
+    Empieza oculto con el atributo "hidden" y el JavaScript lo muestra.
+    Se guarda en el propio dispositivo con localStorage, así que sigue ahí
+    aunque se cierre el navegador.
+  -->
+  <aside class="historial" id="historial" hidden aria-label="Historial de cálculos">
+    <header class="historial__barra">
+      <h2 class="historial__titulo">Historial</h2>
+      <button type="button" class="historial__cerrar" id="btn-cerrar-historial" aria-label="Cerrar historial">✕</button>
+    </header>
+
+    <!-- Aquí el JavaScript inserta un <li> por cada cálculo guardado -->
+    <ul class="historial__lista" id="historial-lista"></ul>
+
+    <footer class="historial__pie">
+      <button type="button" class="historial__vaciar" id="btn-vaciar-historial">Vaciar historial</button>
+    </footer>
+  </aside>
 
   <!-- El script va al final para que el DOM ya exista cuando se ejecute -->
   <script src="js/calculadora.js"></script>
