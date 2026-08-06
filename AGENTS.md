@@ -151,35 +151,49 @@ Boris Cherny (creator of Claude Code) keeps his team's file around 100 lines. Un
 **Fill this in per project. Keep it specific. Delete sections that don't apply.**
 
 ### Stack
-- Language and version:
-- Framework(s):
-- Package manager:
-- Runtime / deployment target:
+- Language and version: HTML5, CSS3 y JavaScript vanilla ES6+ (usa `const`/`let`,
+  `String.includes`, `dataset`, `Element.closest`). Sin transpilar: corre tal cual en el navegador.
+- Framework(s): ninguno, por requisito explícito. `index.html` no carga nada externo,
+  solo `css/styles.css` y `js/calculadora.js`.
+- Package manager: ninguno. No hay `package.json`, `pyproject.toml`, `Cargo.toml` ni `Makefile`.
+- Runtime / deployment target: navegador. Archivos estáticos, funciona abriendo
+  `index.html` con `file://` (no hace falta servidor).
 
 ### Commands
-- Install: `TODO`
-- Build: `TODO`
-- Test (all): `TODO`
-- Test (single file): `TODO`
-- Lint: `TODO`
-- Typecheck: `TODO`
-- Run locally: `TODO`
+- Install: no aplica (sin dependencias)
+- Build: no aplica (sin paso de compilación)
+- Test (all): `TODO` — no hay framework de pruebas configurado
+- Test (single file): `TODO` — no hay framework de pruebas configurado
+- Lint: `TODO` — no hay linter configurado
+- Typecheck: no aplica (JS sin tipos; no hay TypeScript ni JSDoc con chequeo)
+- Run locally: abrir `index.html` en el navegador
 
 Prefer single-file or single-test runs during iteration. Full suites are for the final verification pass.
 
 ### Layout
-- Source lives in: `TODO`
-- Tests live in: `TODO`
-- Do not modify: `TODO` (generated code, vendored deps, legacy areas)
+- Source lives in: `index.html` en la raíz, estilos en `css/styles.css`,
+  lógica en `js/calculadora.js`. No hay más código fuente.
+- Tests live in: `TODO` — no existe directorio de pruebas
+- Do not modify: `CLAUDE.md` y `GEMINI.md` son enlaces simbólicos a `AGENTS.md`;
+  editarlos edita `AGENTS.md`. Cambia siempre `AGENTS.md` directamente.
+  `Agents Documentation.md` es una copia duplicada de `AGENTS.md` y no se sincroniza sola.
 
 ### Conventions specific to this repo
-- Naming: `TODO`
-- Import style: `TODO`
-- Error handling pattern: `TODO`
-- Testing pattern and framework: `TODO`
+- Naming: identificadores en español. `camelCase` para funciones y variables
+  (`valorEnPantalla`, `agregarDigito`), `MAYUS_CON_GUION` para constantes
+  (`MAX_DIGITOS`, `SIMBOLOS`). CSS en estilo BEM: `.pantalla__resultado`, `.tecla--operador`.
+- Import style: no hay módulos. Un único script global cargado con `<script src>`
+  al final de `<body>`. Sin `import`/`export`, sin bundler.
+- Error handling pattern: `mostrarError(mensaje)` activa la bandera `hayError`,
+  que bloquea toda la entrada salvo `C` y `⌫`. Los casos que no pueden pasar no se manejan.
+- Testing pattern and framework: `TODO` — no hay ninguno configurado
 
 ### Forbidden
-- `TODO`: things that look reasonable but will break this project.
+- `eval()` para calcular: la aritmética se implementa a mano en el `switch` de `operar()`.
+- Frameworks y librerías de terceros: el proyecto es vanilla por requisito.
+- Precedencia de operadores: el encadenado se evalúa de izquierda a derecha a propósito
+  (`2 + 3 × 4` = 20, no 14). No lo "arregles" pensando que es un bug.
+- Comentar en inglés: el código está comentado en español porque es material de estudio.
 
 ---
 
