@@ -1,0 +1,223 @@
+/* =========================================================================
+   Calculadora web — hoja de estilos
+   Organización:
+     1. Variables de color
+     2. Reset básico y fondo de la página
+     3. Contenedor de la calculadora
+     4. Pantalla
+     5. Teclado y teclas
+     6. Diseño responsivo
+   ========================================================================= */
+
+
+/* -------------------------------------------------------------------------
+   1. VARIABLES DE COLOR
+   Se definen en :root para poder reutilizarlas y cambiar el tema en un solo
+   sitio. Se usan con var(--nombre).
+   ------------------------------------------------------------------------- */
+:root {
+  --color-fondo-pagina:    #0f172a;
+  --color-calculadora:     #1e293b;
+  --color-pantalla:        #0b1220;
+  --color-tecla:           #334155;
+  --color-tecla-hover:     #475569;
+  --color-operador:        #f59e0b;
+  --color-operador-hover:  #fbbf24;
+  --color-accion:          #64748b;
+  --color-accion-hover:    #7c8ba1;
+  --color-igual:           #3b82f6;
+  --color-igual-hover:     #60a5fa;
+  --color-texto:           #f8fafc;
+  --color-texto-tenue:     #94a3b8;
+  --color-error:           #ef4444;
+
+  --radio-borde: 14px;
+}
+
+
+/* -------------------------------------------------------------------------
+   2. RESET BÁSICO Y FONDO
+   ------------------------------------------------------------------------- */
+
+/* border-box hace que padding y borde NO aumenten el ancho de los elementos:
+   simplifica mucho los cálculos de tamaño. */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;      /* centra verticalmente */
+  justify-content: center;  /* centra horizontalmente */
+  padding: 16px;
+
+  background: linear-gradient(160deg, #0f172a 0%, #1e293b 100%);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--color-texto);
+}
+
+
+/* -------------------------------------------------------------------------
+   3. CONTENEDOR DE LA CALCULADORA
+   ------------------------------------------------------------------------- */
+.calculadora {
+  width: 100%;
+  max-width: 340px;   /* en pantallas grandes no crece más de esto */
+
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  padding: 16px;
+  background-color: var(--color-calculadora);
+  border-radius: 22px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+
+/* -------------------------------------------------------------------------
+   4. PANTALLA
+   ------------------------------------------------------------------------- */
+.pantalla {
+  padding: 16px 18px;
+  background-color: var(--color-pantalla);
+  border-radius: var(--radio-borde);
+  text-align: right;
+
+  /* El contenido se alinea abajo para que el número grande quede pegado al borde */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 100px;
+}
+
+/* Línea pequeña de arriba: la operación en curso */
+.pantalla__operacion {
+  font-size: 0.95rem;
+  color: var(--color-texto-tenue);
+  min-height: 1.2em;        /* reserva el espacio aunque esté vacía, así no "salta" */
+
+  /* Si la operación es muy larga, se corta con puntos suspensivos */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Número grande. clamp() adapta el tamaño de fuente al ancho de la pantalla:
+   mínimo 1.8rem, ideal 9% del viewport, máximo 2.6rem. */
+.pantalla__resultado {
+  font-size: clamp(1.8rem, 9vw, 2.6rem);
+  font-weight: 600;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Clase que el JavaScript añade cuando hay un error (ej. división entre cero) */
+.pantalla__resultado--error {
+  color: var(--color-error);
+  font-size: clamp(1.1rem, 5vw, 1.4rem);
+}
+
+
+/* -------------------------------------------------------------------------
+   5. TECLADO Y TECLAS
+   ------------------------------------------------------------------------- */
+
+/* CSS Grid de 4 columnas iguales. 1fr = una fracción del espacio disponible. */
+.teclado {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.tecla {
+  /* aspect-ratio mantiene las teclas cuadradas sin importar el ancho */
+  aspect-ratio: 1 / 1;
+
+  border: none;
+  border-radius: var(--radio-borde);
+  background-color: var(--color-tecla);
+  color: var(--color-texto);
+
+  font-size: clamp(1.1rem, 5vw, 1.35rem);
+  font-weight: 500;
+  font-family: inherit;
+
+  cursor: pointer;
+  user-select: none;                 /* evita seleccionar el texto al pulsar rápido */
+  transition: background-color 0.15s, transform 0.05s;
+}
+
+/* :hover solo se aplica en dispositivos con ratón (en móvil el hover se "queda pegado") */
+@media (hover: hover) {
+  .tecla:hover           { background-color: var(--color-tecla-hover); }
+  .tecla--operador:hover { background-color: var(--color-operador-hover); }
+  .tecla--accion:hover   { background-color: var(--color-accion-hover); }
+  .tecla--igual:hover    { background-color: var(--color-igual-hover); }
+}
+
+/* Feedback al pulsar: la tecla se hunde ligeramente */
+.tecla:active {
+  transform: scale(0.95);
+}
+
+/* Anillo de foco visible al navegar con teclado (accesibilidad) */
+.tecla:focus-visible {
+  outline: 2px solid var(--color-igual);
+  outline-offset: 2px;
+}
+
+/* Variantes de color por tipo de tecla */
+.tecla--operador {
+  background-color: var(--color-operador);
+  color: #1f1300;
+  font-weight: 700;
+}
+
+.tecla--accion {
+  background-color: var(--color-accion);
+  font-size: clamp(0.95rem, 4.2vw, 1.15rem);
+}
+
+.tecla--igual {
+  background-color: var(--color-igual);
+  font-weight: 700;
+}
+
+/* El cero ocupa dos columnas: deja de ser cuadrado */
+.tecla--ancha {
+  grid-column: span 2;
+  aspect-ratio: auto;   /* anula el cuadrado heredado de .tecla */
+}
+
+
+/* -------------------------------------------------------------------------
+   6. DISEÑO RESPONSIVO
+   ------------------------------------------------------------------------- */
+
+/* Móviles estrechos: menos espacio entre teclas y menos padding */
+@media (max-width: 360px) {
+  .calculadora { padding: 12px; gap: 10px; }
+  .teclado     { gap: 7px; }
+  .pantalla    { padding: 12px 14px; min-height: 88px; }
+}
+
+/* Pantallas bajas (móvil en horizontal): las teclas dejan de ser cuadradas
+   para que la calculadora quepa entera sin hacer scroll. */
+@media (max-height: 620px) {
+  .calculadora { max-width: 400px; }
+  .tecla       { aspect-ratio: auto; padding: 12px 0; }
+  .pantalla    { min-height: auto; }
+}
+
+/* Respeta la preferencia del sistema de reducir animaciones */
+@media (prefers-reduced-motion: reduce) {
+  .tecla { transition: none; }
+  .tecla:active { transform: none; }
+}
